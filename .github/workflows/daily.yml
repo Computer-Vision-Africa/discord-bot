@@ -1,0 +1,48 @@
+name: Manual Discord digest
+on:
+  workflow_dispatch:
+    inputs:
+      topic:
+        required: true
+        type: choice
+        options:
+          - news
+          - ai-and-ml
+          - jobs-and-collaboration
+          - memes
+          - python
+          - data-science
+          - data-engineering
+          - computer-vision
+          - ai-agents
+          - large-language-models
+          - datasets
+permissions:
+  contents: read
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -r requirements.txt
+      - run: python main.py "$TOPIC" --post
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          TOPIC: ${{ inputs.topic }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          WEBHOOK_NEWS: ${{ secrets.WEBHOOK_NEWS }}
+          WEBHOOK_AI_AND_ML: ${{ secrets.WEBHOOK_AI_AND_ML }}
+          WEBHOOK_JOBS_AND_COLLABORATION: ${{ secrets.WEBHOOK_JOBS_AND_COLLABORATION }}
+          WEBHOOK_MEMES: ${{ secrets.WEBHOOK_MEMES }}
+          WEBHOOK_PYTHON: ${{ secrets.WEBHOOK_PYTHON }}
+          WEBHOOK_DATA_SCIENCE: ${{ secrets.WEBHOOK_DATA_SCIENCE }}
+          WEBHOOK_DATA_ENGINEERING: ${{ secrets.WEBHOOK_DATA_ENGINEERING }}
+          WEBHOOK_COMPUTER_VISION: ${{ secrets.WEBHOOK_COMPUTER_VISION }}
+          WEBHOOK_AI_AGENTS: ${{ secrets.WEBHOOK_AI_AGENTS }}
+          WEBHOOK_LARGE_LANGUAGE_MODELS: ${{ secrets.WEBHOOK_LARGE_LANGUAGE_MODELS }}
+          WEBHOOK_DATASETS: ${{ secrets.WEBHOOK_DATASETS }}

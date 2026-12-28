@@ -1,0 +1,30 @@
+services:
+  api:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      SUPABASE_URL: ${SUPABASE_URL:?Required}
+      SUPABASE_API_KEY: ${SUPABASE_API_KEY:?Required}
+      HISTORY_IMPORT_ID: ${HISTORY_IMPORT_ID:-}
+      BOT_API_KEY: ${BOT_API_KEY:?Set BOT_API_KEY before launching}
+      WEBHOOK_NEWS: ${WEBHOOK_NEWS:?Required}
+      WEBHOOK_AI_AND_ML: ${WEBHOOK_AI_AND_ML:?Required}
+      WEBHOOK_JOBS_AND_COLLABORATION: ${WEBHOOK_JOBS_AND_COLLABORATION:?Required}
+      WEBHOOK_MEMES: ${WEBHOOK_MEMES:?Required}
+      WEBHOOK_PYTHON: ${WEBHOOK_PYTHON:?Required}
+      WEBHOOK_DATA_SCIENCE: ${WEBHOOK_DATA_SCIENCE:?Required}
+      WEBHOOK_DATA_ENGINEERING: ${WEBHOOK_DATA_ENGINEERING:?Required}
+      WEBHOOK_COMPUTER_VISION: ${WEBHOOK_COMPUTER_VISION:?Required}
+      WEBHOOK_AI_AGENTS: ${WEBHOOK_AI_AGENTS:?Required}
+      WEBHOOK_LARGE_LANGUAGE_MODELS: ${WEBHOOK_LARGE_LANGUAGE_MODELS:?Required}
+      WEBHOOK_DATASETS: ${WEBHOOK_DATASETS:?Required}
+      WEBHOOK_RESOURCES: ${WEBHOOK_RESOURCES:?Required}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
