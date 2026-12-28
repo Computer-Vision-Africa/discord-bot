@@ -26,7 +26,9 @@ def health():
 def authorize(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
     key = os.environ.get("BOT_API_KEY")
     if not key:
-        raise HTTPException(503, "Set BOT_API_KEY before starting the server.")
+        if os.getenv("ALLOW_PUBLIC_POSTING", "").lower() == "true":
+            return
+        raise HTTPException(503, "Publishing disabled. Configure API access on the server.")
     if not credentials or not secrets.compare_digest(credentials.credentials.encode(), key.encode()):
         raise HTTPException(401, "Invalid API key", headers={"WWW-Authenticate": "Bearer"})
 

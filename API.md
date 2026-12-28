@@ -61,7 +61,7 @@ docker compose ps
 ```
 
 Startup does not trigger publication. Health checks only verify the HTTP
-service. Use the authenticated routes below to check progress or publish.
+service. Use the API routes below to check progress or publish.
 The host port is loopback-only. For remote callers use an HTTPS reverse
 proxy or an SSH tunnel. Keep one replica and one worker. Wait for the
 current batch to finish before updating with `docker compose up -d --build --wait`.
@@ -85,6 +85,14 @@ Keep it private. Restarting with a new key invalidates the previous one.
 export BOT_API_KEY="$(openssl rand -hex 32)"
 python3 -m uvicorn api:app --host 127.0.0.1 --port 8000 --workers 1 &
 ```
+
+## Keyless access
+
+Setting `ALLOW_PUBLIC_POSTING=true` with `BOT_API_KEY` unset makes both
+`POST /post-all` and `GET /status` public. Anyone who can reach the URL can
+start real Discord posts or inspect progress. A configured key takes precedence.
+Without either setting both routes return HTTP 503. Health remains public.
+For keyless requests omit the Authorization header in the examples below.
 
 ## Check status
 
