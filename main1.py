@@ -1,6 +1,7 @@
 """Find resources from public sources. Preview by default, publish with --post."""
 import argparse
 import json
+import math
 import os
 import re
 import history
@@ -417,9 +418,26 @@ class Rejected(SystemExit):
     """A definite rejection can safely be retried later."""
 
 
+class RateLimited(Rejected):
+    def __init__(self, reason, response, body):
+        super().__init__(reason)
+        self.delay = 0
+        hints = [response.headers.get("Retry-After"), response.headers.get("X-RateLimit-Reset-After")]
+        if isinstance(body, dict):
+            hints.append(body.get("retry_after"))
+        for hint in hints:
+            try:
+                seconds = float(hint)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if math.isfinite(seconds) and seconds > 0:
+                self.delay = max(self.delay, math.ceil(seconds))
+
+
 def deliver(webhook, url):
     response = requests.post(
         webhook, params={"wait": "true"}, timeout=30, allow_redirects=False,
+        headers={"User-Agent": "DiscordBot (https://github.com/Computer-Vision-Africa/discord-bot, 1.0)"},
         json={"content": url, "allowed_mentions": {"parse": []}},
     )
     if response.status_code != 200:
@@ -430,7 +448,18 @@ def deliver(webhook, url):
             body = None
         if isinstance(body, dict) and type(body.get("code")) is int and 0 <= body["code"] <= 999999:
             reason += f" code {body['code']}"
-        if response.status_code in {400, 401, 403, 404, 429}:
+        if response.status_code == 429:
+            error = RateLimited(reason, response, body)
+            scope = response.headers.get("X-RateLimit-Scope")
+            if (response.headers.get("X-RateLimit-Global", "").lower() == "true"
+                    or isinstance(body, dict) and body.get("global") is True):
+                scope = "global"
+            if scope not in ("global", "user", "shared"):
+                scope = "unknown"
+            kind = "json" if isinstance(body, dict) else "other"
+            print(f"Discord limit scope={scope} format={kind} delay={error.delay}", flush=True)
+            raise error
+        if response.status_code in {400, 401, 403, 404}:
             raise Rejected(reason)
         raise SystemExit(reason)
     sent = response.json()
@@ -448,6 +477,22 @@ def deliver(webhook, url):
 
 
 def send_once(db, topic, webhook, url, key):
+    for attempt in range(4):
+        try:
+            return _send_attempt(db, topic, webhook, url, key)
+        except RateLimited as error:
+            # A definite rejection released the claim. Reacquire after sleeping
+            # so another worker can safely win the reservation in the meantime.
+            delay = max(error.delay, 2 ** attempt if error.delay else 60 * 2 ** attempt)
+            if attempt == 3 or delay > 900:
+                print(f"Discord cooldown {delay}s", flush=True)
+                raise
+            print(f"Discord 429 waiting {delay}s before retry {attempt + 1}/3", flush=True)
+            time.sleep(delay)
+            print("Discord retry resuming", flush=True)
+
+
+def _send_attempt(db, topic, webhook, url, key):
     # Commit before network I/O. Another process or a restart must see this
     # reservation even if Discord accepts the post and the response gets lost.
     token = history.reserve(db, key, topic)
@@ -534,6 +579,9 @@ def run_topics(topics, post, db, seen, failed):
             try:
                 if not run_topic(topic, post, db, seen, round_index):
                     retry.append((index, topic))
+            except RateLimited as error:
+                print(f"FAILED #{topic}: {error}", file=sys.stderr)
+                raise SystemExit("Batch stopped after Discord rate limit.") from None
             except SystemExit as error:
                 print(f"FAILED #{topic}: {error}", file=sys.stderr)
                 failed.append(topic)

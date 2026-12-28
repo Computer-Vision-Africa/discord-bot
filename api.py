@@ -4,6 +4,7 @@ import re
 import secrets
 import subprocess
 import sys
+import time
 from pathlib import Path
 from threading import Lock, Thread
 from uuid import uuid4
@@ -49,6 +50,24 @@ def monitor(process):
             with lock:
                 if topic:
                     latest.update(index=int(topic[1]), total=int(topic[2]), topic=topic[3])
+                elif limit := re.fullmatch(
+                    r"Discord limit scope=(global|user|shared|unknown) format=(json|other) delay=(\d+)",
+                    line.strip(),
+                ):
+                    latest["last_rate_limit"] = {
+                        "topic": latest.get("topic"), "scope": limit[1],
+                        "format": limit[2], "server_delay_seconds": int(limit[3]) or None,
+                    }
+                    print(line.strip(), flush=True)
+                elif wait := re.fullmatch(r"Discord 429 waiting (\d+)s before retry ([1-3])/3", line.strip()):
+                    latest.update(retry_at=int(time.time()) + int(wait[1]) + 1, retry_attempt=int(wait[2]))
+                    print(line.strip(), flush=True)
+                elif line.strip() == "Discord retry resuming":
+                    latest.pop("retry_at", None)
+                    latest.pop("retry_attempt", None)
+                elif cooldown := re.fullmatch(r"Discord cooldown (\d+)s", line.strip()):
+                    latest.update(retry_at=int(time.time()) + int(cooldown[1]) + 1)
+                    print(line.strip(), flush=True)
                 elif line.startswith("Posted https://discord.com/channels/"):
                     latest["posted"] += 1
                 elif line.startswith("FAILED #"):
@@ -78,6 +97,9 @@ def post_all():
     with lock:
         if latest["status"] == "running":
             raise HTTPException(409, "A batch is already running.")
+        remaining = latest.get("retry_at", 0) - int(time.time())
+        if remaining > 0:
+            raise HTTPException(429, "Discord cooldown active.", headers={"Retry-After": str(remaining)})
         try:
             process = subprocess.Popen(
                 [sys.executable, "-u", "main1.py", "all", "--post"],
@@ -93,6 +115,7 @@ def post_all():
         return {"run_id": latest["run_id"], "status": "running", "status_url": "/status"}
 
 
+@app.post("/status", dependencies=[Depends(authorize)], include_in_schema=False)
 @app.get("/status", dependencies=[Depends(authorize)])
 def get_status():
     """Return the latest batch in this server process."""
