@@ -6,7 +6,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 COPY requirements.txt ./
 RUN python -m pip install --no-cache-dir -r requirements.txt
-COPY api.py main1.py history.py data_lessons.py data_science_sources.txt ./
+COPY api.py main1.py history.py data_lessons.py data_science_sources.txt channel_sources.py channel_sources.json ./
 
 USER 10001:10001
 EXPOSE 8000

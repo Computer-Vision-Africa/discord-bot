@@ -5,6 +5,7 @@ import os
 import re
 import history
 import data_lessons
+import channel_sources
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -245,6 +246,11 @@ def discover(topic, round_index):
 
 def candidate_batches(topic, round_index):
     yield search(topic, round_index)
+    if topic == "news":
+        try:
+            yield channel_sources.publisher_news(round_index, fetch, AI_NEWS_TITLE)
+        except (requests.RequestException, ValueError) as error:
+            print(f"#news: publisher search {type(error).__name__}", file=sys.stderr)
     if topic in LESSONS or topic == "memes":
         print(f"#{topic}: checking fallback sources.", flush=True)
         try:
@@ -337,6 +343,12 @@ def sources(topic, round_index=0):
 def search(topic, round_index=0):
     groups = []
     readers = list(sources(topic, round_index))
+    if topic in ("jobs-and-collaboration", "datasets"):
+        jobs = topic == "jobs-and-collaboration"
+        reader = channel_sources.open_issues if jobs else channel_sources.public_datasets
+        provider = "https://api.github.com" if jobs else "https://huggingface.co"
+        readers.extend((provider, reader, (source, fetch))
+                       for source in channel_sources.rotation(topic, round_index))
     with ThreadPoolExecutor(max_workers=3) as pool:
         results = [(url, pool.submit(reader, *args)) for url, reader, args in readers]
     for url, result in results:
@@ -344,6 +356,8 @@ def search(topic, round_index=0):
             groups.append(result.result())
         except (requests.RequestException, ValueError, ET.ParseError) as error:
             print(f"{urlsplit(url).hostname}: {type(error).__name__}", file=sys.stderr)
+    if topic in channel_sources.CATALOG and topic not in ("news", "jobs-and-collaboration", "datasets"):
+        groups.insert(1, channel_sources.projects(topic, round_index))
     # Rotate sources so one prolific publisher cannot take all three slots.
     return dict.fromkeys(link for group in zip_longest(*groups) for link in group if link)
 
