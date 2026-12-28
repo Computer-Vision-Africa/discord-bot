@@ -33,6 +33,14 @@ def authorize(credentials: HTTPAuthorizationCredentials = Depends(bearer)):
         raise HTTPException(401, "Invalid API key", headers={"WWW-Authenticate": "Bearer"})
 
 
+# Subprocess exceptions can contain webhook tokens. Only publish known diagnostics.
+SAFE_REASON = re.compile(
+    r"(?:Discord HTTP [1-5]\d{2}(?: code \d{1,6})?|Discord timeout|Discord connection error|"
+    r"Invalid Discord receipt|Missing or mismatched Discord receipt\.)"
+    r"(?: \(delivery unconfirmed, retry blocked\))?"
+)
+
+
 def monitor(process):
     # Only expose progress and counts. Never return raw subprocess logs.
     with process.stdout as output:
@@ -43,12 +51,24 @@ def monitor(process):
                     latest.update(index=int(topic[1]), total=int(topic[2]), topic=topic[3])
                 elif line.startswith("Posted https://discord.com/channels/"):
                     latest["posted"] += 1
-                elif line.startswith("#") and ": " in line:
-                    name = line.split(":", 1)[0][1:]
-                    if re.fullmatch("[a-z-]+", name):
+                elif line.startswith("FAILED #"):
+                    name, _, reason = line.strip()[8:].partition(": ")
+                    if name == latest.get("topic") and name not in latest["failed_topics"]:
                         latest["failed_topics"].append(name)
+                        safe = reason if SAFE_REASON.fullmatch(reason) else "Topic processing failed"
+                        latest["errors"][name] = safe
+                        print(f"Publisher failed #{name}: {safe}", flush=True)
+                elif line.startswith(("History RPC failed.", "Supabase requires", "Unconfirmed history",
+                                      "Unconfirmed reservation.", "Incomplete delivery history.")):
+                    latest["errors"]["batch"] = "Supabase history operation failed"
+                elif line.startswith(("Set WEBHOOK_", "Invalid Discord webhook", "Check SUPABASE_",
+                                      "Invalid ledger UUID", "The rules webhook")):
+                    latest["errors"]["batch"] = "Invalid publisher configuration"
     code = process.wait()
     with lock:
+        if code and not latest["errors"]:
+            latest["errors"]["batch"] = "Publisher exited unexpectedly"
+        print(f"Publisher exit={code} posted={latest['posted']} errors={latest['errors']}", flush=True)
         latest.update(status="completed" if code == 0 else "failed", exit_code=code)
 
 
@@ -68,7 +88,7 @@ def post_all():
         except OSError:
             raise HTTPException(503, "Could not start the bot.") from None
         latest.clear()
-        latest.update(run_id=uuid4().hex, status="running", posted=0, failed_topics=[])
+        latest.update(run_id=uuid4().hex, status="running", posted=0, failed_topics=[], errors={})
         Thread(target=monitor, args=(process,), daemon=True).start()
         return {"run_id": latest["run_id"], "status": "running", "status_url": "/status"}
 
@@ -77,4 +97,4 @@ def post_all():
 def get_status():
     """Return the latest batch in this server process."""
     with lock:
-        return {**latest, "failed_topics": list(latest.get("failed_topics", []))}
+        return {**latest, "errors": dict(latest.get("errors", {})), "failed_topics": list(latest.get("failed_topics", []))}

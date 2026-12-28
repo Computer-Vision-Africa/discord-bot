@@ -422,10 +422,17 @@ def deliver(webhook, url):
         webhook, params={"wait": "true"}, timeout=30, allow_redirects=False,
         json={"content": url, "allowed_mentions": {"parse": []}},
     )
-    if response.status_code in {400, 401, 403, 404, 429}:
-        raise Rejected(f"Discord returned HTTP {response.status_code}.")
     if response.status_code != 200:
-        raise SystemExit(f"Discord returned HTTP {response.status_code}.")
+        reason = f"Discord HTTP {response.status_code}"
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict) and type(body.get("code")) is int and 0 <= body["code"] <= 999999:
+            reason += f" code {body['code']}"
+        if response.status_code in {400, 401, 403, 404, 429}:
+            raise Rejected(reason)
+        raise SystemExit(reason)
     sent = response.json()
 
     def snowflake(value):
@@ -452,8 +459,15 @@ def send_once(db, topic, webhook, url, key):
         history.finish(db, key, topic, token, False)
         raise
     except (requests.RequestException, ValueError, SystemExit) as error:
-        raise SystemExit(f"Unconfirmed delivery ({type(error).__name__}). "
-                         f"Automatic retries blocked for {url}") from None
+        if isinstance(error, SystemExit):
+            reason = str(error)
+        elif isinstance(error, requests.Timeout):
+            reason = "Discord timeout"
+        elif isinstance(error, requests.RequestException):
+            reason = "Discord connection error"
+        else:
+            reason = "Invalid Discord receipt"
+        raise SystemExit(f"{reason} (delivery unconfirmed, retry blocked)") from None
     history.finish(db, key, topic, token, True)
     return True
 
@@ -521,10 +535,10 @@ def run_topics(topics, post, db, seen, failed):
                 if not run_topic(topic, post, db, seen, round_index):
                     retry.append((index, topic))
             except SystemExit as error:
-                print(f"#{topic}: {error}", file=sys.stderr)
+                print(f"FAILED #{topic}: {error}", file=sys.stderr)
                 failed.append(topic)
             except (requests.RequestException, ValueError) as error:
-                print(f"#{topic}: {type(error).__name__}", file=sys.stderr)
+                print(f"FAILED #{topic}: {type(error).__name__}", file=sys.stderr)
                 failed.append(topic)
         if not retry:
             return
